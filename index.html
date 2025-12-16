@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Particle Visualizer</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Load THREE.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- Configure Tailwind -->
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    },
+                    colors: {
+                        'primary-dark': '#0F172A',
+                        'accent-light': '#81E6D9', // Teal/Cyan
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        /* Custom styles for the full-screen canvas and body */
+        body {
+            background-color: #0F172A; /* Primary Dark */
+            color: #E2E8F0;
+            overflow: hidden;
+        }
+        #zen-canvas {
+            display: block;
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: 1;
+            /* Cursor style when unlocked */
+            cursor: pointer;
+        }
+        .ui-container {
+            z-index: 10;
+            position: fixed;
+            top: 1rem;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 90%;
+            max-width: 600px;
+        }
+        .control-button {
+            transition: all 0.2s;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.5), 0 2px 4px -2px rgba(0, 0, 0, 0.5);
+        }
+        .control-button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.8), 0 4px 6px -4px rgba(0, 0, 0, 0.8);
+        }
+    </style>
+</head>
+<body class="font-sans">
+
+    <canvas id="zen-canvas"></canvas>
+
+    <!-- UI Container for Controls -->
+    <div class="ui-container flex flex-col items-center gap-3">
+
+        <!-- Instructions -->
+        <div id="instructions" class="bg-primary-dark/80 backdrop-blur-sm p-2 px-4 rounded-xl text-center text-sm border border-accent-light/50 shadow-lg w-full max-w-xs sm:max-w-md">
+            <!-- Content updated by JavaScript -->
+        </div>
+
+        <!-- Controls -->
+        <div id="controls" class="flex gap-3 mt-2">
+            <button id="reset-btn" class="control-button bg-red-600 text-white font-bold py-2 px-4 rounded-xl">
+                Clear Particles
+            </button>
+        </div>
+    </div>
+
+    <!-- Main JavaScript Logic -->
+    <script type="module">
+        // THREE.js Globals
+        let scene, camera, renderer;
+        let particleGroup; // Group to hold all 3D particles
+
+        // Look-Around / Movement Globals
+        const MOVEMENT_SPEED = 5.0; // Reduced speed for better control
+        const ROTATION_SENSITIVITY = 0.002;
+        let keyState = {}; // Object to track pressed keys
+        let isLocked = false;
+       
+        // Manual camera rotation state
+        let rotationX = 0;
+        let rotationY = 0;
+       
+        // UI elements
+        const instructionsEl = document.getElementById('instructions');
+       
+        // Fixed particle configuration for 3D
+        const PARTICLE_CONFIG = {
+            count: 30, // Number of particles per burst
+            radius: 4, // Base radius factor for 3D sphere size
+            speed: 5, // Base speed factor
+            life: 100, // Duration of particle existence
+        };
+
+        // --- 3D Particle System Logic ---
+
+        // Particle Class (Updated for 3D)
+        class Particle {
+            static geometry = new THREE.SphereGeometry(1, 8, 8);
+           
+            constructor(x, y, z, dx, dy, dz, color, config) {
+                this.life = config.life;
+                this.velocity = new THREE.Vector3(dx * config.speed, dy * config.speed, dz * config.speed);
+
+                const material = new THREE.MeshBasicMaterial({
+                    color: new THREE.Color(color),
+                    transparent: true,
+                    blending: THREE.AdditiveBlending
+                });
+               
+                this.mesh = new THREE.Mesh(Particle.geometry, material);
+                this.mesh.position.set(x, y, z);
+                this.mesh.scale.setScalar(config.radius);
+               
+                particleGroup.add(this.mesh);
+            }
+
+            update() {
+                this.velocity.multiplyScalar(0.98);
+                this.mesh.position.add(this.velocity);
+               
+                this.life--;
+                const alpha = this.life / 100;
+
+                this.mesh.material.opacity = alpha * 0.7;
+                this.mesh.scale.setScalar(alpha * PARTICLE_CONFIG.radius * 0.5 + PARTICLE_CONFIG.radius * 0.5);
+            }
+           
+            remove() {
+                particleGroup.remove(this.mesh);
+                // No need to dispose geometry/material as they are static
+            }
+        }
+
+        function getRandomColor() {
+            const letters = '0123456789ABCDEF';
+            let color = '#';
+            for (let i = 0; i < 6; i++) {
+                color += letters[Math.floor(Math.random() * 16)];
+            }
+            return color;
+        }
+
+        let width, height;
+        let particles = [];
+        let isDrawing = false;
+        let lastColor = getRandomColor();
+
+        function initThreeD(canvas) {
+            width = window.innerWidth;
+            height = window.innerHeight;
+
+            // Scene setup
+            scene = new THREE.Scene();
+            scene.fog = new THREE.Fog(0x0F172A, 1, 1500);
+
+            // Camera setup
+            camera = new THREE.PerspectiveCamera(75, width / height, 0.1, 2000);
+            camera.position.z = 500;
+            camera.position.y = 100;
+           
+            // Set initial rotation values
+            rotationX = camera.rotation.x;
+            rotationY = camera.rotation.y;
+
+
+            // Renderer setup
+            renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, alpha: true });
+            renderer.setSize(width, height);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            renderer.setClearColor(0x0F172A, 1);
+
+            // Particle Group: holds all the meshes
+            particleGroup = new THREE.Group();
+            scene.add(particleGroup);
+        }
+
+        function resizeCanvas() {
+            width = window.innerWidth;
+            height = window.innerHeight;
+           
+            if (camera) {
+                camera.aspect = width / height;
+                camera.updateProjectionMatrix();
+            }
+            if (renderer) {
+                renderer.setSize(width, height);
+            }
+        }
+
+        // Helper vector for converting screen coordinates to 3D space
+        const vector = new THREE.Vector3();
+
+        /**
+         * Creates a burst of 3D dust particles at the center of the camera view.
+         */
+        function createDustFromCamera() {
+            const config = PARTICLE_CONFIG;
+           
+            lastColor = getRandomColor();
+
+            // Calculate the spawn point: farther in front of the camera (increased distance to 500)
+            const direction = new THREE.Vector3();
+            camera.getWorldDirection(direction);
+            const distance = 500; // Spawn 500 units in front of the camera (Much farther away!)
+            const spawnPoint = camera.position.clone().add(direction.multiplyScalar(distance));
+           
+            for (let i = 0; i < config.count; i++) {
+                // Spherical burst logic in 3D
+                const angle1 = Math.random() * Math.PI * 2;
+                const angle2 = Math.random() * Math.PI;    
+                const magnitude = Math.random() * 3 + 1;
+
+                const dx = Math.sin(angle2) * Math.cos(angle1) * magnitude;
+                const dy = Math.sin(angle2) * Math.sin(angle1) * magnitude;
+                const dz = Math.cos(angle2) * magnitude;
+               
+                // Add a small random offset to the spawn point
+                const offsetX = (Math.random() - 0.5) * 5;
+                const offsetY = (Math.random() - 0.5) * 5;
+                const offsetZ = (Math.random() - 0.5) * 5;
+
+                particles.push(new Particle(
+                    spawnPoint.x + offsetX,
+                    spawnPoint.y + offsetY,
+                    spawnPoint.z + offsetZ,
+                    dx, dy, dz,
+                    lastColor, config
+                ));
+            }
+        }
+
+        // --- Pointer Lock & Mouse Interaction Handlers ---
+
+        function onPointerlockChange() {
+            if (document.pointerLockElement === document.body) {
+                isLocked = true;
+                updateInstructions('Move mouse to look, **HOLD SPACEBAR** to stream particles, ESC to release.');
+            } else {
+                isLocked = false;
+                updateInstructions('Click anywhere to enter **Look-Around Mode**.');
+            }
+        }
+
+        function onMouseMove(event) {
+            if (isLocked) {
+                // Read delta movement
+                const movementX = event.movementX || event.mozMovementX || event.webkitMovementX || 0;
+                const movementY = event.movementY || event.mozMovementY || event.webkitMovementY || 0;
+
+                // Update rotation based on delta
+                rotationY -= movementX * ROTATION_SENSITIVITY;
+                rotationX -= movementY * ROTATION_SENSITIVITY;
+               
+                // Clamp vertical rotation (prevents flipping)
+                rotationX = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, rotationX));
+
+                // The rotation will be applied in the animate loop
+            }
+        }
+       
+        function updateInstructions(text) {
+            instructionsEl.innerHTML = text;
+        }
+
+        function startLookAround() {
+            // Request pointer lock on the body element
+            document.body.requestPointerLock = document.body.requestPointerLock ||
+                                              document.body.mozRequestPointerLock ||
+                                              document.body.webkitRequestPointerLock;
+           
+            if (document.body.requestPointerLock) {
+                document.body.requestPointerLock();
+            }
+        }
+
+        function handlePointerLockClick(e) {
+            if (e.target.closest('.ui-container')) return;
+
+            if (!isLocked) {
+                startLookAround();
+            } else {
+                 // Dust creation is now SPACEBAR controlled when locked
+                 // This click only serves to try and lock/relock the pointer
+            }
+        }
+       
+        // --- Keyboard Handlers ---
+        function handleKeyDown(event) {
+            // Convert to lowercase to handle both 'w' and 'W'
+            const key = event.key.toLowerCase();
+            keyState[key] = true;
+           
+            // Prevent page scroll when space is pressed and locked
+            if (isLocked && key === ' ') {
+                event.preventDefault();
+            }
+        }
+
+        function handleKeyUp(event) {
+            const key = event.key.toLowerCase();
+            keyState[key] = false;
+        }
+
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // 1. Apply Rotation
+            camera.rotation.set(rotationX, rotationY, 0, 'YXZ'); // Apply YXZ rotation order
+
+            // 2. Handle Keyboard Movement (Translation)
+            const moveVector = new THREE.Vector3(0, 0, 0);
+            const direction = new THREE.Vector3();
+            camera.getWorldDirection(direction); // Get camera's forward direction
+
+            // Calculate the right vector (strafe direction)
+            const right = new THREE.Vector3().crossVectors(camera.up, direction).normalize();
+
+            // Movement keys (W/Up, S/Down, A/Left, D/Right)
+           
+            // W / UP Arrow: Move Forward
+            if (keyState['arrowup'] || keyState['w']) {
+                moveVector.add(direction.clone().multiplyScalar(MOVEMENT_SPEED));
+            }
+
+            // S / DOWN Arrow: Move Backward
+            if (keyState['arrowdown'] || keyState['s']) {
+                moveVector.add(direction.clone().multiplyScalar(-MOVEMENT_SPEED));
+            }
+
+            // A / LEFT Arrow: Strafe Left
+            if (keyState['arrowleft'] || keyState['a']) {
+                moveVector.add(right.clone().multiplyScalar(-MOVEMENT_SPEED));
+            }
+
+            // D / RIGHT Arrow: Strafe Right
+            if (keyState['arrowright'] || keyState['d']) {
+                moveVector.add(right.clone().multiplyScalar(MOVEMENT_SPEED));
+            }
+
+            // Apply movement
+            if (moveVector.lengthSq() > 0) {
+                camera.position.add(moveVector);
+            }
+           
+            // 3. Continuous Dust Generation (New Logic)
+            if (isLocked && keyState[' ']) {
+                createDustFromCamera();
+            }
+
+
+            // 4. Update particle physics and draw
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.update();
+
+                // Remove dead particles
+                if (p.life <= 0) {
+                    p.remove();
+                    particles.splice(i, 1);
+                }
+            }
+
+            // 5. Render scene
+            if (renderer) renderer.render(scene, camera);
+        }
+
+        // --- Setup and Listeners ---
+        window.onload = function () {
+            const canvas = document.getElementById('zen-canvas');
+            const resetBtn = document.getElementById('reset-btn');
+
+            initThreeD(canvas);
+            resizeCanvas();
+            updateInstructions('Click anywhere to enter **Look-Around Mode**.');
+
+            window.addEventListener('resize', resizeCanvas);
+           
+            // Pointer Lock Listeners
+            document.body.addEventListener('click', handlePointerLockClick, false);
+            document.addEventListener('pointerlockchange', onPointerlockChange, false);
+            document.addEventListener('mozpointerlockchange', onPointerlockChange, false);
+            document.addEventListener('webkitpointerlockchange', onPointerlockChange, false);
+           
+            // Mouse movement listener (only active when locked)
+            document.addEventListener('mousemove', onMouseMove, false);
+           
+            // Keyboard Listeners for movement and dust
+            window.addEventListener('keydown', handleKeyDown);
+            window.addEventListener('keyup', handleKeyUp);
+           
+            resetBtn.addEventListener('click', () => {
+                // Remove all 3D meshes from the group
+                while(particles.length) {
+                    particles[0].remove();
+                    particles.shift();
+                }
+            });
+
+            // Start the animation loop
+            animate();
+        };
+    </script>
+</body>
+</html>
